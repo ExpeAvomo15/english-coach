@@ -1,8 +1,12 @@
-// Estado persistente: localStorage (inmediato) + data/progress.json en el servidor (copia duradera)
-// Sin backend (GitHub Pages, ver config.js) solo se usa localStorage.
+// Estado persistente: localStorage (inmediato, caché sin conexión) + Supabase (copia en la nube).
+// La nube guarda una fila por usuario en public.progress; gana siempre el estado más reciente
+// (updatedAt). Sin sesión o sin Supabase configurado, solo se usa localStorage.
+// Las copias de seguridad y el audio de las grabaciones siguen yendo al servidor local (config.js).
 import { apiFetch, hasBackend } from "./config.js";
+import { cloudUser, loadRemote, saveRemote } from "./cloud.js";
 
 const KEY = "english-coach:v1";
+const OWNER_KEY = KEY + ":owner"; // id del usuario de Supabase al que pertenece la caché local
 
 const DEFAULT = () => ({
   version: 1,
@@ -15,7 +19,9 @@ const DEFAULT = () => ({
 
 let state = DEFAULT();
 let saveTimer = null;
-let serverOk = false;
+let serverOk = false;   // la última comunicación con la nube fue bien
+let dirty = false;      // hay cambios que la nube aún no tiene
+const ts = (x) => Date.parse(x?.updatedAt) || 0;
 
 function safeLocalGet() {
   try { return JSON.parse(localStorage.getItem(KEY) || "null"); } catch { return null; }
@@ -24,20 +30,28 @@ function safeLocalSet(s) {
   try { localStorage.setItem(KEY, JSON.stringify(s)); } catch { /* cuota o modo privado */ }
 }
 
-export async function loadState() {
-  const local = safeLocalGet();
+// Llamar después de restaurar la sesión (cloud.js). offline: sesión guardada pero sin red
+// (no se intenta leer la nube; lo hecho sin conexión se sube al volver la red).
+export async function loadState({ offline = false } = {}) {
+  const u = cloudUser();
+  let local = safeLocalGet();
+  let owner = null;
+  try { owner = localStorage.getItem(OWNER_KEY); } catch { /* noop */ }
+  // una caché de otra cuenta no se mezcla; una sin dueño (anterior a Supabase) se adopta
+  if (u && owner && owner !== u.id) local = null;
   let remote = null;
-  try {
-    const r = await apiFetch("/state");
-    if (r.ok) { remote = await r.json(); serverOk = true; }
-  } catch { serverOk = false; }
+  serverOk = false;
+  if (u && !offline) {
+    try { remote = await loadRemote(); serverOk = true; } catch (e) { console.warn("[nube] no se pudo leer el progreso:", e?.message || e); }
+  }
   // gana el más reciente; un estado sin fecha (nunca guardado) nunca gana a uno con fecha
-  const ts = (x) => Date.parse(x?.updatedAt) || 0;
   const pick = [local, remote].filter(Boolean).sort((a, b) => ts(b) - ts(a))[0];
   state = { ...DEFAULT(), ...(pick || {}) };
   safeLocalSet(state);
-  // si la copia local era más nueva (p. ej. se cerró la pestaña antes de sincronizar), súbela
-  if (serverOk && pick === local && ts(local) > ts(remote)) pushRemote();
+  if (u) { try { localStorage.setItem(OWNER_KEY, u.id); } catch { /* noop */ } }
+  // la copia local es más nueva (sin conexión, o primera vez con datos de antes): súbela
+  dirty = !!u && pick === local && ts(local) > ts(remote);
+  if (dirty && serverOk) pushRemote();
   return state;
 }
 
@@ -47,40 +61,53 @@ export function update(mutator) {
   mutator(state);
   state.updatedAt = new Date().toISOString();
   safeLocalSet(state);
+  dirty = true;
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => { saveTimer = null; pushRemote(); }, 400);
   return state;
 }
 
 let inFlight = false, again = false;
+let lastSaved = null; // true guardado · false la nube tenía uno más reciente · null error
 async function pushRemote() {
-  if (!hasBackend) return; // solo localStorage, que update() ya ha escrito
-  if (inFlight) { again = true; return; } // nunca dos PUT a la vez
+  if (!cloudUser()) return; // sin sesión: solo localStorage, que update() ya ha escrito
+  if (inFlight) { again = true; return; } // nunca dos escrituras a la vez
   inFlight = true;
+  const sent = state.updatedAt;
   try {
-    const r = await apiFetch("/state", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(state) });
-    serverOk = r.ok || r.status === 409;
-  } catch { serverOk = false; }
+    lastSaved = await saveRemote(state);
+    serverOk = true;
+    // si la nube tenía uno más reciente (otra pestaña u otro dispositivo), no se pisa:
+    // se queda el de la nube y este se carga al recargar la página
+    if (state.updatedAt === sent) dirty = false;
+  } catch (e) {
+    serverOk = false; lastSaved = null;
+    console.warn("[nube] no se pudo guardar (queda en este navegador):", e?.message || e);
+  }
   inFlight = false;
   if (again) { again = false; pushRemote(); }
 }
-// al cerrar o esconder la pestaña, enviar lo pendiente
 if (typeof window !== "undefined") {
-  window.addEventListener("pagehide", () => {
-    if (!saveTimer || !hasBackend) return;
-    clearTimeout(saveTimer); saveTimer = null;
-    try { apiFetch("/state", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(state), keepalive: true }); } catch { /* noop */ }
-  });
+  // al esconder o cerrar la pestaña, enviar lo pendiente (si no llega, la caché local más
+  // reciente se sube en la próxima carga)
+  const flushPending = () => { if (!saveTimer) return; clearTimeout(saveTimer); saveTimer = null; pushRemote(); };
+  window.addEventListener("pagehide", flushPending);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flushPending(); });
+  // al recuperar la conexión, subir lo que se hizo sin ella
+  window.addEventListener("online", () => { if (dirty) pushRemote(); });
 }
 
-export function isServerSynced() { return serverOk; }
+// ¿la nube tiene todo lo de este navegador?
+export function isServerSynced() { return serverOk && !dirty; }
 
-// Guarda ya en el servidor lo pendiente (antes de recargar la página tras importar o migrar)
+// Guarda ya en la nube lo pendiente (antes de recargar la página tras importar o migrar).
+// → true si la nube tiene ahora este estado
 export async function flushNow() {
   clearTimeout(saveTimer); saveTimer = null;
   for (let i = 0; inFlight && i < 50; i++) await new Promise((r) => setTimeout(r, 100));
   again = false;
   await pushRemote();
+  return lastSaved === true && !dirty;
 }
 
 // ---------- copias de seguridad ----------
@@ -125,11 +152,23 @@ export async function snapshot(reason) {
   return { server, local };
 }
 
-export async function importJSON(file) {
+// ¿hay progreso de verdad? (un estado recién creado o solo con el tiempo diario no cuenta)
+const hasProgress = (s) => (s?.tests?.length || 0) > 0;
+
+// Sustituye todo el estado por el del archivo (copia de seguridad, o data/progress.json tal cual).
+// Protección: si lo que hay ahora es MÁS RECIENTE que el archivo, no se importa salvo con
+// { force: true } (error con code "newer_here"): importar dos veces el mismo archivo antiguo
+// no puede pisar el progreso hecho después.
+export async function importJSON(file, { force = false } = {}) {
   const data = JSON.parse(await file.text());
   const isBackup = data?.kind === "english-coach-backup";
   const incoming = isBackup ? data.state : data; // también acepta las copias antiguas (solo el estado)
   if (!incoming || typeof incoming !== "object" || !Array.isArray(incoming.tests)) throw new Error("Archivo no válido");
+  if (!force && hasProgress(state) && ts(state) >= ts(incoming)) {
+    const e = new Error("Lo que tienes ahora es más reciente que el archivo");
+    e.code = "newer_here"; e.current = state.updatedAt; e.incoming = incoming.updatedAt || null;
+    throw e;
+  }
   // antes de sustituir nada, guardar una copia del estado actual
   await snapshot("pre-import");
   // restaurar primero las grabaciones (si fallan, el estado actual sigue intacto)
@@ -142,8 +181,8 @@ export async function importJSON(file) {
   }
   // sustituir el estado completo (incluido el aprendizaje), no mezclarlo
   update((s) => { for (const k of Object.keys(s)) delete s[k]; Object.assign(s, DEFAULT(), structuredClone(incoming)); });
-  await flushNow();
-  return { recordings: restored };
+  const cloud = await flushNow();
+  return { recordings: restored, cloud, tests: incoming.tests.length };
 }
 
 export function resetAll() {

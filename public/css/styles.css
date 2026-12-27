@@ -136,7 +136,7 @@ body.focus-mode .nav { display: none; }
 .passage { background: var(--surface-2); border-radius: var(--radius-sm); padding: 14px 16px; white-space: pre-wrap; font-size: .97rem; }
 .prompt-en { font-size: 1.08rem; font-weight: 600; }
 .en { font-family: var(--font); }
-textarea, input[type="text"], select {
+textarea, input[type="text"], input[type="email"], input[type="password"], select {
   width: 100%; font: inherit; color: var(--text); background: var(--surface); border: 1.5px solid var(--border);
   border-radius: 12px; padding: 12px 14px;
 }
@@ -206,6 +206,7 @@ summary { cursor: pointer; font-weight: 600; }
 .center { text-align: center; }
 .mt0 { margin-top: 0; } .mt1 { margin-top: 8px; } .mt2 { margin-top: 16px; } .mt3 { margin-top: 24px; }
 .hidden { display: none !important; }
+body.logged-out #nav { display: none; }
 .kbd-hint { font-size: .78rem; color: var(--muted); }
 svg.chart text { fill: var(--muted); font-size: 11px; font-family: var(--font); }
 

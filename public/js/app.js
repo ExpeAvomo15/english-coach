@@ -1,5 +1,5 @@
-import { loadState, getState, update, exportJSON, importJSON, resetAll, isServerSynced } from "./store.js";
-import { hasBackend } from "./config.js";
+import { loadState, getState, update, exportJSON, importJSON, resetAll, isServerSynced, flushNow } from "./store.js";
+import { cloudConfigured, cloudUser, restoreSession, signIn, signUp, signOut } from "./cloud.js";
 import { runMigrations } from "./learn/migrate.js";
 import { planDay, phaseName, PLAN_DAYS } from "./learn/calendar.js";
 import * as Weekly from "./views/weekly.js";
@@ -877,8 +877,13 @@ function viewSettings() {
         <b>Voz:</b> síntesis ${support.tts ? "✓" : "✗"} · reconocimiento ${support.stt ? "✓" : "✗"} · contexto seguro ${support.secure ? "✓" : "✗"}<br>
         <small>${esc(browserSupportText())}</small>
       </div>
-      <div class="notice ${isServerSynced() ? "good" : "warn"}">${isServerSynced() ? "✓ Progreso guardado en este navegador y en el servidor (data/progress.json)." : hasBackend ? "Progreso guardado solo en este navegador (no se pudo sincronizar con el servidor)." : "Progreso guardado solo en este navegador. Exporta una copia de seguridad de vez en cuando: si borras los datos del navegador, se pierde."}</div>
+      <div class="notice ${isServerSynced() ? "good" : "warn"}">${!cloudConfigured ? "Supabase no está configurado (falta la clave en js/config.js): el progreso se guarda solo en este navegador." : isServerSynced() ? "✓ Progreso guardado en este navegador y en la nube (Supabase)." : "Hay cambios guardados solo en este navegador (sin conexión con la nube). Se subirán solos al volver la conexión."}</div>
     </div>
+    ${cloudUser() ? `<div class="card stack">
+      <h2>Cuenta</h2>
+      <p class="mt0">Sesión iniciada como <b>${esc(cloudUser().email || "")}</b>.</p>
+      <div class="row"><button class="btn" id="logout">Cerrar sesión</button></div>
+    </div>` : ""}
     <div class="card stack">
       <h2>Apariencia</h2>
       <select id="theme"><option value="auto">Automático (sistema)</option><option value="light">Claro</option><option value="dark">Oscuro</option></select>
@@ -891,7 +896,7 @@ function viewSettings() {
         <label class="btn">⬆ Importar copia de seguridad<input type="file" id="imp" accept="application/json,.json" class="hidden"></label>
         <button class="btn danger" id="reset">Borrar todo</button>
       </div>
-      <small class="muted">Antes de importar o de actualizar el modelo de datos, la app guarda además una copia automática en <code>data/backups/</code> del servidor.</small>
+      <small class="muted">«Importar» acepta una copia exportada o el archivo <code>data/progress.json</code> de la versión local, y sube su contenido a la nube. Si lo que tienes ahora es más reciente que el archivo, te avisa antes de sustituir nada. Antes de importar o de actualizar el modelo de datos, la app guarda una copia automática del estado actual en este navegador (y en <code>data/backups/</code> si usas el servidor local).</small>
     </div>`;
   $app.querySelector("#theme").value = theme;
   $app.querySelector("#theme").addEventListener("change", (e) => {
@@ -923,11 +928,67 @@ function viewSettings() {
     const f = e.target.files[0];
     if (!f) return;
     if (!confirm("La copia sustituirá todos tus datos actuales (antes se guarda una copia automática del estado actual). ¿Importar?")) { e.target.value = ""; return; }
-    try { const r = await importJSON(f); toast(`Copia restaurada${r.recordings ? ` con ${r.recordings} grabación(es)` : ""}. Recargando…`, 3000); setTimeout(() => location.reload(), 900); }
-    catch (err) { toast("Error: " + err.message, 4500); }
+    const fmt = (iso) => (iso ? new Date(iso).toLocaleString("es-ES", { dateStyle: "medium", timeStyle: "short" }) : "sin fecha");
+    const done = (r) => {
+      const where = r.cloud ? "y guardada en la nube" : cloudUser() ? "en este navegador (no se pudo subir a la nube: se subirá al recargar con conexión)" : "en este navegador";
+      toast(`Copia restaurada ${where}: ${r.tests} prueba(s) de nivel${r.recordings ? `, ${r.recordings} grabación(es)` : ""}. Recargando…`, 4000);
+      setTimeout(() => location.reload(), 1500);
+    };
+    try { done(await importJSON(f)); }
+    catch (err) {
+      if (err.code !== "newer_here") { toast("Error: " + err.message, 4500); e.target.value = ""; return; }
+      const ok = confirm(`Cuidado: lo que tienes ahora (${fmt(err.current)}) es MÁS RECIENTE que el archivo (${fmt(err.incoming)}).\n\nSi importas, perderás el progreso hecho después de la fecha del archivo (queda una copia automática en este navegador). Si ya importaste este archivo antes, no hace falta repetirlo.\n\n¿Importar de todos modos?`);
+      if (!ok) { toast("Importación cancelada: no se ha cambiado nada."); e.target.value = ""; return; }
+      try { done(await importJSON(f, { force: true })); } catch (err2) { toast("Error: " + err2.message, 4500); }
+    }
+    e.target.value = "";
+  });
+  $app.querySelector("#logout")?.addEventListener("click", async (e) => {
+    e.currentTarget.disabled = true;
+    await flushNow(); // que no quede nada sin subir
+    await signOut();
+    location.reload();
   });
   $app.querySelector("#reset").addEventListener("click", () => {
     if (confirm("¿Borrar todas tus pruebas, el plan y los ajustes? No se puede deshacer (exporta antes una copia si la quieres).")) { resetAll(); go("#/"); }
+  });
+}
+
+// ---------- inicio de sesión (Supabase) ----------
+function viewLogin(notice = null) {
+  document.body.classList.add("logged-out");
+  $app.innerHTML = `
+    <div class="card stack" style="max-width:420px;margin:24px auto">
+      <h1 class="mt0">English Coach</h1>
+      <p class="text-2 mt0">Inicia sesión para guardar tu progreso en la nube y seguir en cualquier dispositivo.</p>
+      <form id="login" class="stack">
+        <label>Email<input type="email" id="em" autocomplete="username" required></label>
+        <label>Contraseña<input type="password" id="pw" autocomplete="current-password" minlength="6" required></label>
+        <div id="lmsg" class="notice ${notice ? notice.kind : "hidden"}">${notice ? esc(notice.text) : ""}</div>
+        <button class="btn primary block" type="submit" id="in">Entrar</button>
+        <button class="btn block" type="button" id="up">Crear mi cuenta (solo la primera vez)</button>
+      </form>
+    </div>`;
+  const form = $app.querySelector("#login"), msg = $app.querySelector("#lmsg");
+  const show = (kind, text) => { msg.className = "notice " + kind; msg.textContent = text; };
+  const busy = (on) => $app.querySelectorAll("button").forEach((b) => (b.disabled = on));
+  const creds = () => ({ email: $app.querySelector("#em").value.trim(), password: $app.querySelector("#pw").value });
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    busy(true);
+    try { const { email, password } = creds(); await signIn(email, password); location.reload(); }
+    catch (err) { show("bad", err.message); busy(false); }
+  });
+  $app.querySelector("#up").addEventListener("click", async () => {
+    if (!form.reportValidity()) return;
+    busy(true);
+    try {
+      const { email, password } = creds();
+      const r = await signUp(email, password);
+      if (r.user) return location.reload();
+      show("info", "Cuenta creada. Te he enviado un email de confirmación: abre el enlace y después entra con tu email y contraseña.");
+    } catch (err) { show("bad", err.message); }
+    busy(false);
   });
 }
 
@@ -935,7 +996,17 @@ function viewSettings() {
 (async function init() {
   try { const th = localStorage.getItem("english-coach:theme"); if (th && th !== "auto") document.documentElement.dataset.theme = th; } catch { /* noop */ }
   $app.innerHTML = `<div class="center mt3"><div class="spinner" style="margin:0 auto"></div></div>`;
-  await Promise.all([loadState(), checkAI()]);
+  let offline = false;
+  if (cloudConfigured) {
+    const sess = await restoreSession();
+    // vuelta del enlace de confirmación del email: supabase-js ya leyó el token; limpiar la URL
+    const authError = /error_description=([^&]+)/.exec(location.hash)?.[1];
+    if (/access_token=|error_description=/.test(location.hash)) history.replaceState(null, "", location.pathname + location.search + "#/");
+    if (!sess.user) return viewLogin(authError ? { kind: "bad", text: decodeURIComponent(authError.replace(/\+/g, " ")) } : null);
+    offline = sess.offline;
+  }
+  await Promise.all([loadState({ offline }), checkAI()]);
+  if (offline) setTimeout(() => toast("Sin conexión: usas la copia guardada en este navegador. Se subirá a la nube al volver la red.", 5000), 600);
   // migración del modelo de datos (una sola vez, con copia previa y sin borrar nada)
   try {
     const m = await runMigrations();
