@@ -1,6 +1,11 @@
 // Supabase: sesión (email + contraseña) y la fila de progreso del usuario (tabla public.progress).
 // El cliente viene del <script> de supabase-js en index.html (global window.supabase).
-import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js";
+import { SUPABASE_URL, SUPABASE_ANON_KEY, ALLOWED_USER_ID } from "./config.js";
+
+// Puerta de acceso (etapa 2): con ALLOWED_USER_ID puesto, solo esa cuenta puede usar la app.
+// Es la capa visible; lo que protege los datos es RLS (cada cuenta solo ve su propia fila)
+// y tener desactivado el registro en Supabase.
+export const isAllowed = (u) => !!u && (!ALLOWED_USER_ID || u.id === ALLOWED_USER_ID.trim());
 
 export const cloudConfigured = !!(SUPABASE_URL && SUPABASE_ANON_KEY && typeof window !== "undefined" && window.supabase?.createClient);
 
@@ -13,11 +18,9 @@ export const cloudUser = () => user;
 
 // La sesión que supabase-js guarda en localStorage. Sin red no se puede renovar el token,
 // pero sí saber quién inició sesión en este navegador para abrir su copia local.
+const storageKey = () => `sb-${new URL(SUPABASE_URL).hostname.split(".")[0]}-auth-token`;
 function storedUser() {
-  try {
-    const ref = new URL(SUPABASE_URL).hostname.split(".")[0];
-    return JSON.parse(localStorage.getItem(`sb-${ref}-auth-token`) || "null")?.user || null;
-  } catch { return null; }
+  try { return JSON.parse(localStorage.getItem(storageKey()) || "null")?.user || null; } catch { return null; }
 }
 
 // → { user, offline }. user null = hay que iniciar sesión.
@@ -58,13 +61,19 @@ export async function signIn(email, password) {
 export async function signUp(email, password) {
   const { data, error } = await sb.auth.signUp({ email, password, options: { emailRedirectTo: location.origin + location.pathname } });
   if (error) throw new Error(esMsg(error));
+  // con la confirmación por email activada, Supabase no da error para un email ya registrado:
+  // devuelve un usuario sin identidades
+  if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) throw new Error(ERR_ES["User already registered"]);
   if (data.session) { user = data.user; return { user }; }
   return { needsConfirm: true };
 }
 
+// Cierra la sesión en Supabase (revoca el token) y SIEMPRE borra la de este navegador,
+// aunque no haya red (sin red, signOut de supabase-js puede quedarse esperando).
 export async function signOut() {
-  await sb.auth.signOut();
   user = null;
+  try { await withTimeout(sb.auth.signOut(), 4000); } catch { /* sin red */ }
+  try { localStorage.removeItem(storageKey()); } catch { /* noop */ }
 }
 
 // Sin red, las peticiones esperan a que supabase-js renueve el token y pueden quedarse colgadas:

@@ -1,5 +1,6 @@
 import { loadState, getState, update, exportJSON, importJSON, resetAll, isServerSynced, flushNow } from "./store.js";
-import { cloudConfigured, cloudUser, restoreSession, signIn, signUp, signOut } from "./cloud.js";
+import { cloudConfigured, cloudUser, restoreSession, signIn, signUp, signOut, isAllowed } from "./cloud.js";
+import { ALLOW_SIGNUP } from "./config.js";
 import { runMigrations } from "./learn/migrate.js";
 import { planDay, phaseName, PLAN_DAYS } from "./learn/calendar.js";
 import * as Weekly from "./views/weekly.js";
@@ -955,41 +956,56 @@ function viewSettings() {
 }
 
 // ---------- inicio de sesión (Supabase) ----------
-function viewLogin(notice = null) {
+// mode: "in" (entrar) · "up" (crear cuenta; solo si ALLOW_SIGNUP)
+function viewLogin(notice = null, mode = "in", email = "") {
   document.body.classList.add("logged-out");
+  if (!ALLOW_SIGNUP) mode = "in";
+  const up = mode === "up";
   $app.innerHTML = `
     <div class="card stack" style="max-width:420px;margin:24px auto">
-      <h1 class="mt0">English Coach</h1>
-      <p class="text-2 mt0">Inicia sesión para guardar tu progreso en la nube y seguir en cualquier dispositivo.</p>
+      <h1 class="mt0" id="ltitle">${up ? "Crear tu cuenta" : "Entrar"}</h1>
+      <p class="text-2 mt0">${up ? "Solo la primera vez. Después entrarás con este email y contraseña desde cualquier dispositivo." : "English Coach · tu progreso se guarda en la nube."}</p>
       <form id="login" class="stack">
-        <label>Email<input type="email" id="em" autocomplete="username" required></label>
-        <label>Contraseña<input type="password" id="pw" autocomplete="current-password" minlength="6" required></label>
+        <label>Email<input type="email" id="em" autocomplete="username" required value="${esc(email)}"></label>
+        <label>Contraseña${up ? " (mínimo 6 caracteres)" : ""}<input type="password" id="pw" autocomplete="${up ? "new-password" : "current-password"}" minlength="6" required></label>
+        ${up ? `<label>Repite la contraseña<input type="password" id="pw2" autocomplete="new-password" minlength="6" required></label>` : ""}
         <div id="lmsg" class="notice ${notice ? notice.kind : "hidden"}">${notice ? esc(notice.text) : ""}</div>
-        <button class="btn primary block" type="submit" id="in">Entrar</button>
-        <button class="btn block" type="button" id="up">Crear mi cuenta (solo la primera vez)</button>
+        <button class="btn primary block" type="submit" id="go">${up ? "Crear cuenta" : "Entrar"}</button>
       </form>
+      ${ALLOW_SIGNUP ? `<div class="center" style="border-top:1px solid var(--border);padding-top:12px">
+        ${up ? `¿Ya tienes cuenta? <button class="btn ghost" type="button" id="switch">Entrar</button>`
+             : `¿Primera vez aquí? <button class="btn" type="button" id="switch">Crear mi cuenta</button>`}
+      </div>` : ""}
     </div>`;
   const form = $app.querySelector("#login"), msg = $app.querySelector("#lmsg");
   const show = (kind, text) => { msg.className = "notice " + kind; msg.textContent = text; };
   const busy = (on) => $app.querySelectorAll("button").forEach((b) => (b.disabled = on));
-  const creds = () => ({ email: $app.querySelector("#em").value.trim(), password: $app.querySelector("#pw").value });
+  const val = (id) => $app.querySelector(id)?.value ?? "";
+  $app.querySelector("#switch")?.addEventListener("click", () => viewLogin(null, up ? "in" : "up", val("#em").trim()));
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
-    busy(true);
-    try { const { email, password } = creds(); await signIn(email, password); location.reload(); }
-    catch (err) { show("bad", err.message); busy(false); }
-  });
-  $app.querySelector("#up").addEventListener("click", async () => {
-    if (!form.reportValidity()) return;
+    const em = val("#em").trim(), pw = val("#pw");
+    if (up && pw !== val("#pw2")) return show("bad", "Las dos contraseñas no coinciden.");
     busy(true);
     try {
-      const { email, password } = creds();
-      const r = await signUp(email, password);
+      if (!up) { await signIn(em, pw); return location.reload(); }
+      const r = await signUp(em, pw);
       if (r.user) return location.reload();
-      show("info", "Cuenta creada. Te he enviado un email de confirmación: abre el enlace y después entra con tu email y contraseña.");
-    } catch (err) { show("bad", err.message); }
-    busy(false);
+      // con confirmación por email: volver a «Entrar» con el email ya puesto y el aviso visible
+      viewLogin({ kind: "good", text: "Cuenta creada. Te he enviado un email de confirmación: ábrelo, pulsa el enlace y después entra aquí con tu email y contraseña." }, "in", em);
+    } catch (err) { show("bad", err.message); busy(false); }
   });
+}
+
+// Una cuenta que no es la permitida (ALLOWED_USER_ID): nunca ve la app
+async function viewBlocked() {
+  document.body.classList.add("logged-out");
+  $app.innerHTML = `
+    <div class="card stack center" style="max-width:420px;margin:15vh auto">
+      <h1 class="mt0">App no disponible</h1>
+      <p class="text-2 mt0">Esta cuenta no tiene acceso.</p>
+    </div>`;
+  await signOut();
 }
 
 // ---------- arranque ----------
@@ -1003,6 +1019,7 @@ function viewLogin(notice = null) {
     const authError = /error_description=([^&]+)/.exec(location.hash)?.[1];
     if (/access_token=|error_description=/.test(location.hash)) history.replaceState(null, "", location.pathname + location.search + "#/");
     if (!sess.user) return viewLogin(authError ? { kind: "bad", text: decodeURIComponent(authError.replace(/\+/g, " ")) } : null);
+    if (!isAllowed(sess.user)) return viewBlocked(); // antes de cargar nada de su progreso
     offline = sess.offline;
   }
   await Promise.all([loadState({ offline }), checkAI()]);
