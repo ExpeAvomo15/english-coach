@@ -7,6 +7,7 @@ import { evaluateOpen } from "../evaluator.js";
 import { learn } from "../learn/model.js";
 import { progress, track, addEvidence } from "../learn/progress.js";
 import { levelLabel } from "../levels.js";
+import { apiFetch, apiUrl, hasBackend } from "../config.js";
 
 export const MONTHLY_TASK = {
   en: "Imagine you're meeting a new senior colleague at your company. Introduce yourself: what you do, a project you're proud of and why, and one technical or business decision you made that you would defend. Speak for about ninety seconds.",
@@ -35,11 +36,13 @@ export function render(root) {
   recorder(root.querySelector("#rec"), (entry) => { toast("Grabación guardada"); render(root); void entry; });
 }
 
+// El audio vive en el backend: sin él (GitHub Pages) no se puede reproducir ni guardar
+const audioTag = (r) => (r.audio && hasBackend ? `<audio controls preload="none" src="${esc(apiUrl("/recordings/" + r.id))}" style="width:100%"></audio>` : "");
 const fmtScore = (r) => (r.eval ? `${levelLabel(r.eval.score).text}` : "–");
 function recCard(r) {
   return `<div class="card stack">
     <div class="row between"><b>${new Date(r.d + "T12:00:00").toLocaleDateString("es-ES", { month: "long", year: "numeric" })}</b><span class="tag">${fmtScore(r)}</span></div>
-    ${r.audio ? `<audio controls preload="none" src="/api/recordings/${esc(r.id)}" style="width:100%"></audio>` : `<small class="muted">Sin audio (el navegador no permitió grabar).</small>`}
+    ${audioTag(r) || `<small class="muted">${r.audio ? "El audio está guardado en el servidor local; aquí no se puede reproducir." : "Sin audio (el navegador no permitió grabar)."}</small>`}
     <div class="grid-3"><div class="stat"><b>${r.seconds}s</b><small>duración</small></div><div class="stat"><b>${r.wpm || "–"}</b><small>palabras/min</small></div><div class="stat"><b>${r.words}</b><small>palabras</small></div></div>
     <details><summary>Transcripción y comentarios</summary><p class="en mt1" lang="en">${esc(r.transcript)}</p>${r.eval ? `<p>${esc(r.eval.feedback_es)}</p>` : ""}</details>
   </div>`;
@@ -48,8 +51,8 @@ function compareHTML(first, prev, last) {
   const d = (a, b, f = (x) => x) => { if (a == null || b == null) return "–"; const v = b - a; return `<span class="${v > 0 ? "delta-up" : v < 0 ? "delta-down" : "muted"}">${v > 0 ? "+" : ""}${f(v)}</span>`; };
   const row = (name, get, f) => `<tr><td>${name}</td><td class="num">${get(first) ?? "–"}</td><td class="num">${get(last) ?? "–"}</td><td class="num">${d(get(prev), get(last), f)}</td><td class="num">${d(get(first), get(last), f)}</td></tr>`;
   return `<div class="card stack"><h2 class="mt0">Tu evolución</h2>
-    <div class="grid-2"><div><small class="muted">Primera · ${fmtDate(first.d)}</small>${first.audio ? `<audio controls preload="none" src="/api/recordings/${esc(first.id)}" style="width:100%"></audio>` : ""}</div>
-      <div><small class="muted">Última · ${fmtDate(last.d)}</small>${last.audio ? `<audio controls preload="none" src="/api/recordings/${esc(last.id)}" style="width:100%"></audio>` : ""}</div></div>
+    <div class="grid-2"><div><small class="muted">Primera · ${fmtDate(first.d)}</small>${audioTag(first)}</div>
+      <div><small class="muted">Última · ${fmtDate(last.d)}</small>${audioTag(last)}</div></div>
     <div class="scroll-x"><table class="tbl"><thead><tr><th></th><th class="num">Primera</th><th class="num">Última</th><th class="num">vs. anterior</th><th class="num">vs. primera</th></tr></thead><tbody>
       ${row("Nivel (IA)", (r) => (r.eval ? Math.round(r.eval.score * 100) / 100 : null), (v) => v.toFixed(2))}
       ${row("Palabras/min", (r) => r.wpm || null, (v) => Math.round(v))}
@@ -114,7 +117,7 @@ function recorder(el, onSaved) {
     let audio = false;
     if (blob && blob.size > 1000) {
       try {
-        const up = await fetch("/api/recordings/" + id, { method: "POST", headers: { "Content-Type": blob.type.split(";")[0] || "audio/webm" }, body: blob });
+        const up = await apiFetch("/recordings/" + id, { method: "POST", headers: { "Content-Type": blob.type.split(";")[0] || "audio/webm" }, body: blob });
         audio = up.ok;
       } catch { audio = false; }
     }

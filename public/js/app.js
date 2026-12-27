@@ -1,4 +1,5 @@
 import { loadState, getState, update, exportJSON, importJSON, resetAll, isServerSynced } from "./store.js";
+import { hasBackend } from "./config.js";
 import { runMigrations } from "./learn/migrate.js";
 import { planDay, phaseName, PLAN_DAYS } from "./learn/calendar.js";
 import * as Weekly from "./views/weekly.js";
@@ -876,7 +877,7 @@ function viewSettings() {
         <b>Voz:</b> síntesis ${support.tts ? "✓" : "✗"} · reconocimiento ${support.stt ? "✓" : "✗"} · contexto seguro ${support.secure ? "✓" : "✗"}<br>
         <small>${esc(browserSupportText())}</small>
       </div>
-      <div class="notice ${isServerSynced() ? "good" : "warn"}">${isServerSynced() ? "✓ Progreso guardado en este navegador y en el servidor (data/progress.json)." : "Progreso guardado solo en este navegador (no se pudo sincronizar con el servidor)."}</div>
+      <div class="notice ${isServerSynced() ? "good" : "warn"}">${isServerSynced() ? "✓ Progreso guardado en este navegador y en el servidor (data/progress.json)." : hasBackend ? "Progreso guardado solo en este navegador (no se pudo sincronizar con el servidor)." : "Progreso guardado solo en este navegador. Exporta una copia de seguridad de vez en cuando: si borras los datos del navegador, se pierde."}</div>
     </div>
     <div class="card stack">
       <h2>Apariencia</h2>

@@ -1,11 +1,16 @@
 // Evaluación de respuestas abiertas: Claude (vía servidor) o evaluador heurístico local.
 import { clamp, cefrToScore, levelOf, SKILLS, levelLabel } from "./levels.js";
+import { apiFetch, hasBackend } from "./config.js";
 
 let aiStatus = { ai: false, model: null, reason: "Sin comprobar" };
 
 export async function checkAI() {
+  if (!hasBackend) {
+    aiStatus = { ai: false, model: null, reason: "Esta versión web no tiene servidor todavía: la IA no está disponible y se usa el evaluador local." };
+    return aiStatus;
+  }
   try {
-    const r = await fetch("/api/status");
+    const r = await apiFetch("/status");
     aiStatus = await r.json();
   } catch {
     aiStatus = { ai: false, model: null, reason: "El servidor no responde (¿abriste el HTML directamente en vez de usar `npm start`?)." };
@@ -17,7 +22,7 @@ export function getAIStatus() { return aiStatus; }
 export async function evaluateOpen(payload) {
   if (aiStatus.ai) {
     try {
-      const r = await fetch("/api/evaluate", {
+      const r = await apiFetch("/evaluate", {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
       });
       if (r.ok) {
@@ -34,7 +39,7 @@ export async function evaluateOpen(payload) {
 export async function analyzeResults(summary) {
   if (aiStatus.ai) {
     try {
-      const r = await fetch("/api/analyze", {
+      const r = await apiFetch("/analyze", {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(summary),
       });
       if (r.ok) { const a = await r.json(); return { ...a, strengths: a.strengths.slice(0, 3), weaknesses: a.weaknesses.slice(0, 3), source: "claude" }; }

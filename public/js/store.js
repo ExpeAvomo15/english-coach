@@ -1,4 +1,7 @@
 // Estado persistente: localStorage (inmediato) + data/progress.json en el servidor (copia duradera)
+// Sin backend (GitHub Pages, ver config.js) solo se usa localStorage.
+import { apiFetch, hasBackend } from "./config.js";
+
 const KEY = "english-coach:v1";
 
 const DEFAULT = () => ({
@@ -25,7 +28,7 @@ export async function loadState() {
   const local = safeLocalGet();
   let remote = null;
   try {
-    const r = await fetch("/api/state");
+    const r = await apiFetch("/state");
     if (r.ok) { remote = await r.json(); serverOk = true; }
   } catch { serverOk = false; }
   // gana el más reciente; un estado sin fecha (nunca guardado) nunca gana a uno con fecha
@@ -51,10 +54,11 @@ export function update(mutator) {
 
 let inFlight = false, again = false;
 async function pushRemote() {
+  if (!hasBackend) return; // solo localStorage, que update() ya ha escrito
   if (inFlight) { again = true; return; } // nunca dos PUT a la vez
   inFlight = true;
   try {
-    const r = await fetch("/api/state", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(state) });
+    const r = await apiFetch("/state", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(state) });
     serverOk = r.ok || r.status === 409;
   } catch { serverOk = false; }
   inFlight = false;
@@ -63,9 +67,9 @@ async function pushRemote() {
 // al cerrar o esconder la pestaña, enviar lo pendiente
 if (typeof window !== "undefined") {
   window.addEventListener("pagehide", () => {
-    if (!saveTimer) return;
+    if (!saveTimer || !hasBackend) return;
     clearTimeout(saveTimer); saveTimer = null;
-    try { fetch("/api/state", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(state), keepalive: true }); } catch { /* noop */ }
+    try { apiFetch("/state", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(state), keepalive: true }); } catch { /* noop */ }
   });
 }
 
@@ -91,7 +95,7 @@ export async function buildBackup() {
   for (const r of state.learn?.progress?.recordings || []) {
     if (!r.audio || !r.id) continue;
     try {
-      const res = await fetch("/api/recordings/" + encodeURIComponent(r.id));
+      const res = await apiFetch("/recordings/" + encodeURIComponent(r.id));
       if (!res.ok) { missing.push(r.id); continue; }
       recordings[r.id] = { type: (res.headers.get("Content-Type") || "audio/webm").split(";")[0], data: toB64(await res.arrayBuffer()) };
     } catch { missing.push(r.id); }
@@ -114,7 +118,7 @@ export async function exportJSON() {
 export async function snapshot(reason) {
   let server = false, local = false;
   try {
-    const r = await fetch("/api/backup", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ reason, state }) });
+    const r = await apiFetch("/backup", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ reason, state }) });
     server = r.ok;
   } catch { /* sin servidor */ }
   try { localStorage.setItem(KEY + ":backup:" + reason, JSON.stringify({ at: new Date().toISOString(), state })); local = true; } catch { /* cuota */ }
@@ -130,9 +134,10 @@ export async function importJSON(file) {
   await snapshot("pre-import");
   // restaurar primero las grabaciones (si fallan, el estado actual sigue intacto)
   let restored = 0;
-  for (const [id, rec] of Object.entries(isBackup ? data.recordings || {} : {})) {
+  // sin backend no hay dónde guardar el audio: se restaura solo el estado
+  for (const [id, rec] of Object.entries(isBackup && hasBackend ? data.recordings || {} : {})) {
     if (!/^[a-z0-9-]{4,40}$/.test(id) || !rec?.data) continue;
-    const r = await fetch("/api/recordings/" + id, { method: "POST", headers: { "Content-Type": rec.type || "audio/webm" }, body: fromB64(rec.data) });
+    const r = await apiFetch("/recordings/" + id, { method: "POST", headers: { "Content-Type": rec.type || "audio/webm" }, body: fromB64(rec.data) });
     if (r.ok) restored++;
   }
   // sustituir el estado completo (incluido el aprendizaje), no mezclarlo

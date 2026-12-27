@@ -1,6 +1,7 @@
 // Utilidades de interfaz compartidas por todas las pantallas
 import { support, createRecognizer, speakLines, stopSpeaking, voicesReady } from "./speech.js";
 import { getAIStatus } from "./evaluator.js";
+import { apiFetch } from "./config.js";
 
 export const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 export const wordCount = (t) => (String(t || "").trim().match(/[A-Za-z0-9'’-]+/g) || []).length;
@@ -34,7 +35,7 @@ export function toast(msg, ms = 2600) {
 // ---------- IA ----------
 export const aiOn = () => !!getAIStatus().ai;
 export async function ai(task, body) {
-  const r = await fetch("/api/ai/" + task, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const r = await apiFetch("/ai/" + task, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const data = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(data.message || data.reason || data.error || "Error " + r.status);
   return data;
