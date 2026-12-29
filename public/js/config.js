@@ -15,8 +15,8 @@ export const SUPABASE_ANON_KEY = "sb_publishable_gOxCxxaCuAfFhP1710MEzQ_beWurQr5
 //     Cualquier otra cuenta que inicie sesión ve «App no disponible» y se le cierra la sesión.
 //   - Y en Supabase desactiva el registro: Authentication → Sign In / Providers →
 //     «Allow new users to sign up» en off (esto es lo que de verdad impide crear cuentas).
-export const ALLOW_SIGNUP = true;
-export const ALLOWED_USER_ID = ""; // ← ETAPA 2: pega aquí tu User UID, entre las comillas
+export const ALLOW_SIGNUP = false;
+export const ALLOWED_USER_ID = "bd32e40e-e6aa-425e-8bb1-59a2dbf160b8"; // ← ETAPA 2: pega aquí tu User UID, entre las comillas
 
 // ---------- IA (Claude) ----------
 // Edge Function «ai» de Supabase (supabase/functions/ai). La clave de Anthropic vive allí como
