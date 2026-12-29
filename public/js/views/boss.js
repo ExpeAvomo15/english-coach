@@ -5,6 +5,7 @@ import { learn, globalLevel, addCustomCard } from "../learn/model.js";
 import { logErrors } from "../learn/errors.js";
 import { bossStatus, recordBoss, BOSSES, PHASES, progress } from "../learn/progress.js";
 import { conversation } from "./roleplay.js";
+import { getAIStatus } from "../evaluator.js";
 
 const PHASE_ES = { base: "Base", situaciones: "Situaciones", presion: "Presión real" };
 
@@ -22,7 +23,7 @@ export function render(root) {
       <div class="notice info"><b>Para superarlo:</b> nota global ≥ ${b.passMark}/10 y ningún criterio por debajo de 5. Nivel orientativo: ${esc(b.targetCefr)}.<br>
         <b>Criterios:</b> ${b.criteria.map(esc).join(" · ")}</div>
       ${st.passed ? `<div class="notice good">✓ Ya lo superaste. Puedes repetirlo para practicar; no cambia tu fase.</div>` : st.recommended ? `<div class="notice warn">Tu fase termina pronto: buen momento para intentarlo.</div>` : `<div class="notice info">Puedes intentarlo cuando quieras. Si lo superas antes de tiempo, empiezas la siguiente fase antes y el plan se recoloca.</div>`}
-      ${aiOn() ? "" : `<div class="notice bad">El jefe final necesita la IA para evaluarse con justicia. Arranca el servidor con tu clave en <code>.env</code>.</div>`}
+      ${aiOn() ? "" : `<div class="notice bad">El jefe final necesita la IA para evaluarse con justicia. ${esc(getAIStatus().reason || "")}</div>`}
       <div class="row"><button class="btn primary lg" id="go" ${aiOn() ? "" : "disabled"}>Enfrentarse (${b.turns} intervenciones, ~${Math.round(b.turns * 1.4)} min)</button></div>
       <small class="muted">Consejo: usa auriculares, busca un sitio tranquilo y no leas notas. Igual que en la vida real.</small>
     </div>

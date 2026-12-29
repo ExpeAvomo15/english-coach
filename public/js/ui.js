@@ -1,7 +1,6 @@
 // Utilidades de interfaz compartidas por todas las pantallas
 import { support, createRecognizer, speakLines, stopSpeaking, voicesReady } from "./speech.js";
-import { getAIStatus } from "./evaluator.js";
-import { apiFetch } from "./config.js";
+import { getAIStatus, aiRequest } from "./evaluator.js";
 
 export const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 export const wordCount = (t) => (String(t || "").trim().match(/[A-Za-z0-9'’-]+/g) || []).length;
@@ -34,14 +33,16 @@ export function toast(msg, ms = 2600) {
 
 // ---------- IA ----------
 export const aiOn = () => !!getAIStatus().ai;
+// Tarea de IA por la Edge Function de Supabase (o el servidor local de respaldo). Si falla, lanza
+// un error y cada pantalla usa su alternativa local.
 export async function ai(task, body) {
-  const r = await apiFetch("/ai/" + task, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const r = await aiRequest(task, body);
   const data = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(data.message || data.reason || data.error || "Error " + r.status);
   return data;
 }
 export const spinner = (msg = "") => `<div class="row" style="gap:10px"><div class="spinner"></div><span class="muted">${esc(msg)}</span></div>`;
-export const noAINotice = (what) => `<div class="notice warn">Sin IA: ${esc(what)} Arranca el servidor con tu clave en <code>.env</code> para la versión completa.</div>`;
+export const noAINotice = (what) => `<div class="notice warn">Sin IA: ${esc(what)} ${esc(getAIStatus().reason || "")}</div>`;
 
 // ---------- audio ----------
 export async function say(lines, rate = 1) {

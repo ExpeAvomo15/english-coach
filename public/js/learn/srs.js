@@ -65,4 +65,4 @@ export function previewIntervals(card) {
   return [0, 1, 2, 3].map((g) => { const c = schedule(card, g); return c.interval === 0 ? "hoy" : c.interval === 1 ? "1 día" : c.interval + " días"; });
 }
 
-export const NEW_PER_DAY = { 30: 5, 60: 8, 90: 10, 120: 12 };
+export const NEW_PER_DAY = { 15: 3, 30: 5, 45: 7, 60: 8, 75: 9, 90: 10, 105: 11, 120: 12 };

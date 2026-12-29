@@ -18,10 +18,15 @@ export const SUPABASE_ANON_KEY = "sb_publishable_gOxCxxaCuAfFhP1710MEzQ_beWurQr5
 export const ALLOW_SIGNUP = true;
 export const ALLOWED_USER_ID = ""; // ← ETAPA 2: pega aquí tu User UID, entre las comillas
 
-// ---------- Servidor local (IA, grabaciones, copias en disco) ----------
+// ---------- IA (Claude) ----------
+// Edge Function «ai» de Supabase (supabase/functions/ai). La clave de Anthropic vive allí como
+// secreto de Supabase; el navegador solo envía tu token de sesión. Si la función no responde,
+// la app usa el evaluador local (o el servidor local, si lo tienes arrancado).
+export const AI_URL = SUPABASE_URL ? SUPABASE_URL + "/functions/v1/ai" : null;
+
+// ---------- Servidor local (grabaciones, copias en disco y IA de respaldo) ----------
 // - Con `npm start` (localhost o un túnel propio) → "/api": el servidor Node de server.js.
-// - En GitHub Pages (*.github.io) → null: no hay servidor. La IA aparece como no disponible
-//   (se usa el evaluador local) y las grabaciones no guardan audio.
+// - En GitHub Pages (*.github.io) → null: no hay servidor local; las grabaciones no guardan audio.
 export const API_BASE = location.hostname.endsWith(".github.io") ? null : "/api";
 
 export const hasBackend = API_BASE !== null;

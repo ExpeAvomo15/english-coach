@@ -2,7 +2,8 @@
 // a los resultados por habilidad y a los minutos diarios disponibles.
 import { SKILLS, levelLabel, clamp } from "./levels.js";
 
-const GAIN_BY_MIN = { 30: 0.55, 60: 0.9, 90: 1.2, 120: 1.45 };
+// Mejora esperada en 6 meses según los minutos al día (15 en 15, de 15 a 120)
+const GAIN_BY_MIN = { 15: 0.35, 30: 0.55, 45: 0.75, 60: 0.9, 75: 1.05, 90: 1.2, 105: 1.33, 120: 1.45 };
 
 const ACTIVITIES = {
   base: [

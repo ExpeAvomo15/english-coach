@@ -45,7 +45,8 @@ public/
 | Registro de errores | `#/m/errors` | Guarda errores de todos los módulos (taxonomía fija), detecta recurrentes y genera ejercicios. |
 | Guiones | `#/m/scripts` | Pitch 30 s / 2 min, STAR, proyectos (directivos/ingenieros): con guion → sin guion → preguntas sorpresa. |
 
-Tareas de IA (`ai-tasks.js`, `POST /api/ai/:task`): `roleplay_turn`, `roleplay_feedback`, `listening_generate`, `answer_feedback`, `judge`, `drills`, `script_generate`, `surprise_questions`.
+Tareas de IA (`supabase/functions/ai/tasks.js`): `evaluate`, `analyze`, `roleplay_turn`, `roleplay_feedback`, `listening_generate`, `answer_feedback`, `judge`, `drills`, `script_generate`, `surprise_questions`, `boss_eval`, `reading_generate`, `day_review`, `weekly_summary`.
+En la web publicada las sirve la Edge Function de Supabase `ai` (`POST …/functions/v1/ai/<tarea>`), que exige la sesión de la cuenta en el secreto `ALLOWED_USER_ID` y guarda la clave de Anthropic como secreto `ANTHROPIC_API_KEY`. En local, `npm start` las sirve en `POST /api/ai/<tarea>` con la clave de tu `.env`.
 
 ## Fase 3 · Gamificación y seguimiento
 

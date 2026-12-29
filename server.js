@@ -9,7 +9,8 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import Anthropic from "@anthropic-ai/sdk";
-import { TASKS } from "./ai-tasks.js";
+import { runTask, DEFAULT_MODEL } from "./supabase/functions/ai/claude.js";
+import { TASKS } from "./supabase/functions/ai/tasks.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // Carga .env si existe (ANTHROPIC_API_KEY, PORT, HOST, CLAUDE_MODEL)
@@ -19,7 +20,7 @@ const DATA_DIR = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : pat
 const STATE_FILE = path.join(DATA_DIR, "progress.json");
 const PORT = Number(process.env.PORT || 5173);
 const HOST = process.env.HOST || "127.0.0.1";
-const MODEL = process.env.CLAUDE_MODEL || "claude-opus-5-5";
+const MODEL = process.env.CLAUDE_MODEL || DEFAULT_MODEL;
 
 // ---------- Claude ----------
 let client = null;
@@ -32,115 +33,6 @@ try {
   }
 } catch (e) {
   aiReason = "No se pudo inicializar el SDK de Anthropic: " + e.message;
-}
-
-const LEVELS = ["A2", "B1", "B2", "C1", "C2"];
-
-const EVAL_SCHEMA = {
-  type: "object",
-  additionalProperties: false,
-  required: ["cefr", "score", "criteria", "feedback_es", "corrections", "better_version"],
-  properties: {
-    cefr: { type: "string", enum: ["A1", "A2", "B1", "B2", "C1", "C2"] },
-    score: { type: "number", description: "Nivel continuo: 1.0=A2, 2.0=B1, 3.0=B2, 4.0=C1, 5.0=C2 (0.5≈A1)" },
-    criteria: {
-      type: "object",
-      additionalProperties: false,
-      required: ["range", "accuracy", "coherence", "register", "fluency"],
-      properties: {
-        range: { type: "number", description: "0-10 riqueza léxica y gramatical" },
-        accuracy: { type: "number", description: "0-10 corrección" },
-        coherence: { type: "number", description: "0-10 organización y conectores" },
-        register: { type: "number", description: "0-10 adecuación al registro pedido" },
-        fluency: { type: "number", description: "0-10 fluidez (en escrito: naturalidad)" },
-      },
-    },
-    feedback_es: { type: "string", description: "2-4 frases en español, directas y útiles" },
-    corrections: {
-      type: "array",
-      items: {
-        type: "object",
-        additionalProperties: false,
-        required: ["original", "better", "why_es"],
-        properties: {
-          original: { type: "string" },
-          better: { type: "string" },
-          why_es: { type: "string" },
-        },
-      },
-    },
-    better_version: { type: "string", description: "Versión mejorada (en inglés) un nivel por encima, breve" },
-  },
-};
-
-const ANALYZE_SCHEMA = {
-  type: "object",
-  additionalProperties: false,
-  required: ["strengths", "weaknesses", "summary_es"],
-  properties: {
-    strengths: {
-      type: "array",
-      items: { type: "object", additionalProperties: false, required: ["title", "detail"],
-        properties: { title: { type: "string" }, detail: { type: "string" } } },
-    },
-    weaknesses: {
-      type: "array",
-      items: { type: "object", additionalProperties: false, required: ["title", "detail", "action"],
-        properties: { title: { type: "string" }, detail: { type: "string" }, action: { type: "string" } } },
-    },
-    summary_es: { type: "string" },
-  },
-};
-
-const EVAL_SYSTEM = `Eres un examinador experto del MCER (CEFR) que evalúa la producción en inglés de un hispanohablante adulto: AI & Agent Engineer en consultoría tecnológica para banca. Su objetivo es conversar con fluidez en registro coloquial, ejecutivo y técnico senior (IA, agentes, LLMs, MLOps), y hacer entrevistas de trabajo.
-Evalúa con rigor, de forma calibrada, según los descriptores del MCER (rango, corrección, coherencia, adecuación al registro, fluidez). No infles la nota: una respuesta correcta pero simple es B1, no C1. Si la respuesta es muy corta, está vacía o no responde a la tarea, puntúa bajo y dilo.
-Para expresión oral recibes una TRANSCRIPCIÓN automática del reconocimiento de voz del navegador: no penalices puntuación, mayúsculas ni errores obvios de transcripción (homófonos); sí valora vocabulario, estructuras, coherencia, muletillas y la fluidez estimada (palabras por minuto, pausas indicadas).
-Todos los textos en español (feedback_es, why_es, strengths, weaknesses, summary_es) se dirigen directamente al candidato, tuteándole («tu expresión oral…», «usas…»), nunca en tercera persona. Concretos, sin relleno. better_version en inglés natural (americano). corrections: como máximo 5, las más importantes.`;
-
-async function callClaude({ system, user, schema, maxTokens = 4000, effort = "medium" }) {
-  const params = {
-    model: MODEL,
-    max_tokens: maxTokens,
-    output_config: { effort, format: { type: "json_schema", schema } },
-    system,
-    messages: [{ role: "user", content: user }],
-  };
-  let res;
-  try {
-    // fallbacks "default": si un clasificador de seguridad rechaza la petición, la API la reintenta en otro modelo
-    res = await client.beta.messages.create({ ...params, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" });
-  } catch (e) {
-    if (e?.status !== 400) throw e;
-    console.warn("[claude] reintento sin fallbacks:", e.message);
-    res = await client.messages.create(params);
-  }
-  if (res.stop_reason === "refusal") throw new Error("Claude rechazó la petición");
-  if (res.stop_reason === "max_tokens") throw new Error("Respuesta truncada (max_tokens)");
-  const text = res.content.filter((b) => b.type === "text").map((b) => b.text).join("");
-  return JSON.parse(text);
-}
-
-async function evaluate(body) {
-  const { kind, task, register, targetLevel, response, meta = {} } = body;
-  const lines = [
-    `Tipo: ${kind === "speaking" ? "EXPRESIÓN ORAL (transcripción)" : "EXPRESIÓN ESCRITA"}`,
-    `Registro pedido: ${register}`,
-    `Nivel objetivo de la tarea: ${LEVELS[(targetLevel || 3) - 1] || "B2"}`,
-    `Tarea: ${task}`,
-  ];
-  if (kind === "speaking") {
-    lines.push(`Duración hablada: ${meta.seconds ?? "?"} s · Palabras: ${meta.words ?? "?"} · Palabras por minuto: ${meta.wpm ?? "?"}`);
-  }
-  lines.push("", "Respuesta del candidato:", '"""', String(response || "").slice(0, 6000), '"""');
-  return callClaude({ system: EVAL_SYSTEM, user: lines.join("\n"), schema: EVAL_SCHEMA });
-}
-
-async function analyze(body) {
-  const user = `Resultados de la prueba de nivel (escala 1=A2 … 5=C2, por habilidad), con detalle de fallos y evaluaciones de producción:
-${JSON.stringify(body).slice(0, 20000)}
-
-Devuelve EXACTAMENTE 3 puntos fuertes y 3 debilidades principales, en español, pensando en sus objetivos (conversación coloquial, reuniones ejecutivas, debates técnicos senior de IA, entrevistas). Cada debilidad con una acción concreta para las próximas semanas. summary_es: 2-3 frases con su punto de partida.`;
-  return callClaude({ system: EVAL_SYSTEM, user, schema: ANALYZE_SCHEMA, maxTokens: 3000 });
 }
 
 // ---------- HTTP helpers ----------
@@ -243,7 +135,7 @@ const server = http.createServer(async (req, res) => {
     if ((pathname === "/api/evaluate" || pathname === "/api/analyze") && req.method === "POST") {
       if (!client) return send(res, 503, { error: "ai_unavailable", reason: aiReason });
       const body = await readBody(req);
-      const out = pathname === "/api/evaluate" ? await evaluate(body) : await analyze(body);
+      const out = await runTask(client, MODEL, pathname === "/api/evaluate" ? "evaluate" : "analyze", body);
       return send(res, 200, out);
     }
     // Grabaciones de audio (grabación mensual): POST binario / GET para reproducir
@@ -276,12 +168,11 @@ const server = http.createServer(async (req, res) => {
     }
     const m = pathname.match(/^\/api\/ai\/([a-z_]+)$/);
     if (m && req.method === "POST") {
-      const task = TASKS[m[1]];
-      if (!task) return send(res, 404, { error: "unknown_task" });
+      if (!Object.hasOwn(TASKS, m[1])) return send(res, 404, { error: "unknown_task" });
       if (!client) return send(res, 503, { error: "ai_unavailable", reason: aiReason });
       const body = await readBody(req);
       const t0 = Date.now();
-      const out = await callClaude({ system: task.system(body), user: task.user(body), schema: task.schema, maxTokens: task.maxTokens, effort: task.effort });
+      const out = await runTask(client, MODEL, m[1], body);
       console.log(`[ai] ${m[1]} ${Date.now() - t0} ms`);
       return send(res, 200, out);
     }

@@ -1,20 +1,64 @@
-// Evaluación de respuestas abiertas: Claude (vía servidor) o evaluador heurístico local.
+// Evaluación de respuestas abiertas: Claude (vía la Edge Function de Supabase) o evaluador heurístico local.
 import { clamp, cefrToScore, levelOf, SKILLS, levelLabel } from "./levels.js";
-import { apiFetch, hasBackend } from "./config.js";
+import { apiFetch, hasBackend, AI_URL, SUPABASE_ANON_KEY } from "./config.js";
+import { accessToken, cloudUser } from "./cloud.js";
 
 let aiStatus = { ai: false, model: null, reason: "Sin comprobar" };
+let route = null; // "edge" (Edge Function de Supabase) | "local" (server.js con npm start)
+
+const TIMEOUT_MS = 160_000; // las tareas largas (cierre del día) tardan; la función corta a los ~150 s
+
+// Llamada a la Edge Function con el token de sesión. task = "status" | "evaluate" | "analyze" | <tarea>
+async function edgeFetch(task, body, ms = TIMEOUT_MS) {
+  const token = await accessToken();
+  if (!token) throw Object.assign(new Error("no_session"), { status: 401 });
+  return fetch(`${AI_URL}/${task}`, {
+    method: body === undefined ? "GET" : "POST",
+    headers: { Authorization: `Bearer ${token}`, apikey: SUPABASE_ANON_KEY, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    signal: AbortSignal.timeout(ms),
+  });
+}
+const LOCAL_PATH = (task) => (task === "status" || task === "evaluate" || task === "analyze" ? "/" + task : "/ai/" + task);
+
+// Petición de IA por la vía activa → Response. La usan evaluateOpen, analyzeResults y ui.ai().
+export function aiRequest(task, body) {
+  if (route === "edge") return edgeFetch(task, body);
+  return apiFetch(LOCAL_PATH(task), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+}
+
+const EDGE_REASON = {
+  401: "Tu sesión ha caducado: cierra sesión y vuelve a entrar.",
+  403: "Esta cuenta no tiene acceso a la IA.",
+  404: "La función de IA aún no está desplegada en Supabase.",
+};
 
 export async function checkAI() {
-  if (!hasBackend) {
-    aiStatus = { ai: false, model: null, reason: "Esta versión web no tiene servidor todavía: la IA no está disponible y se usa el evaluador local." };
-    return aiStatus;
+  route = null;
+  let reason = "";
+  if (AI_URL && cloudUser()) {
+    try {
+      const r = await edgeFetch("status", undefined, 10_000);
+      const data = await r.json().catch(() => ({}));
+      if (r.ok && data.ai) { route = "edge"; aiStatus = { ai: true, model: data.model, reason: "" }; return aiStatus; }
+      reason = data.reason || EDGE_REASON[r.status] || `La función de IA respondió con un error (${r.status}).`;
+    } catch (e) {
+      reason = e?.status === 401 ? EDGE_REASON[401] : navigator.onLine === false ? "Sin conexión a internet." : "No se pudo contactar con la función de IA de Supabase (¿está desplegada?).";
+    }
+  } else if (!AI_URL) {
+    reason = "Supabase no está configurado en js/config.js.";
+  } else {
+    reason = "Inicia sesión para usar la IA.";
   }
-  try {
-    const r = await apiFetch("/status");
-    aiStatus = await r.json();
-  } catch {
-    aiStatus = { ai: false, model: null, reason: "El servidor no responde (¿abriste el HTML directamente en vez de usar `npm start`?)." };
+  // Respaldo en local: server.js con tu .env (solo con npm start)
+  if (hasBackend) {
+    try {
+      const r = await apiFetch("/status");
+      const data = await r.json();
+      if (data.ai) { route = "local"; aiStatus = data; return aiStatus; }
+    } catch { /* sin servidor local */ }
   }
+  aiStatus = { ai: false, model: null, reason };
   return aiStatus;
 }
 export function getAIStatus() { return aiStatus; }
@@ -22,9 +66,7 @@ export function getAIStatus() { return aiStatus; }
 export async function evaluateOpen(payload) {
   if (aiStatus.ai) {
     try {
-      const r = await apiFetch("/evaluate", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
-      });
+      const r = await aiRequest("evaluate", payload);
       if (r.ok) {
         const out = await r.json();
         out.corrections = (out.corrections || []).slice(0, 5);
@@ -39,9 +81,7 @@ export async function evaluateOpen(payload) {
 export async function analyzeResults(summary) {
   if (aiStatus.ai) {
     try {
-      const r = await apiFetch("/analyze", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(summary),
-      });
+      const r = await aiRequest("analyze", summary);
       if (r.ok) { const a = await r.json(); return { ...a, strengths: a.strengths.slice(0, 3), weaknesses: a.weaknesses.slice(0, 3), source: "claude" }; }
     } catch (e) { console.warn("Análisis IA falló, uso reglas", e); }
   }

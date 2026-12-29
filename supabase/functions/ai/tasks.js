@@ -1,6 +1,7 @@
-// Tareas de IA de la fase 2. Cada tarea define su prompt, su esquema JSON y su esfuerzo.
-// El servidor expone POST /api/ai/:task y valida que la tarea exista.
-import { ERROR_KEYS, REGISTERS } from "./public/js/learn/taxonomy.js";
+// Tareas de IA (13). Cada tarea define su prompt, su esquema JSON y su esfuerzo.
+// Las usan la Edge Function de Supabase (index.ts, en la web publicada) y server.js (en local).
+// taxonomy.js es una copia de public/js/learn/taxonomy.js: si cambias una, cambia la otra.
+import { ERROR_KEYS, REGISTERS } from "./taxonomy.js";
 
 const LEARNER = `El alumno es un hispanohablante, AI & Agent Engineer en consultoría tecnológica para banca. Objetivo: conversar con fluidez en inglés en registro coloquial, ejecutivo (directivos de negocio) y técnico senior (agentes, LLMs, RAG, evals, MLOps), y hacer y dar entrevistas de trabajo. Prioridad: hablar y entender.`;
 
@@ -28,7 +29,105 @@ const targetsBlock = (b) => {
   return t.length ? `\n\nEXPRESIONES OBJETIVO (SECRETO): el alumno está repasando estas expresiones. Crea, de una en una y repartidas por la conversación, situaciones, preguntas u objeciones en las que encaje usarlas de forma natural. NUNCA las menciones ni las uses tú, no le pidas que las use y no des pistas explícitas: tienen que salirle solas.\n- ${t.map((x) => `${clip(x.en, 120)} (${clip(x.es, 160)})`).join("\n- ")}` : "";
 };
 
+// ---------------------------------------------------------------- prueba de nivel (antes en server.js)
+const CEFR_LEVELS = ["A2", "B1", "B2", "C1", "C2"];
+
+const EVAL_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["cefr", "score", "criteria", "feedback_es", "corrections", "better_version"],
+  properties: {
+    cefr: { type: "string", enum: ["A1", "A2", "B1", "B2", "C1", "C2"] },
+    score: { type: "number", description: "Nivel continuo: 1.0=A2, 2.0=B1, 3.0=B2, 4.0=C1, 5.0=C2 (0.5≈A1)" },
+    criteria: {
+      type: "object",
+      additionalProperties: false,
+      required: ["range", "accuracy", "coherence", "register", "fluency"],
+      properties: {
+        range: { type: "number", description: "0-10 riqueza léxica y gramatical" },
+        accuracy: { type: "number", description: "0-10 corrección" },
+        coherence: { type: "number", description: "0-10 organización y conectores" },
+        register: { type: "number", description: "0-10 adecuación al registro pedido" },
+        fluency: { type: "number", description: "0-10 fluidez (en escrito: naturalidad)" },
+      },
+    },
+    feedback_es: { type: "string", description: "2-4 frases en español, directas y útiles" },
+    corrections: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["original", "better", "why_es"],
+        properties: {
+          original: { type: "string" },
+          better: { type: "string" },
+          why_es: { type: "string" },
+        },
+      },
+    },
+    better_version: { type: "string", description: "Versión mejorada (en inglés) un nivel por encima, breve" },
+  },
+};
+
+const ANALYZE_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["strengths", "weaknesses", "summary_es"],
+  properties: {
+    strengths: {
+      type: "array",
+      items: { type: "object", additionalProperties: false, required: ["title", "detail"],
+        properties: { title: { type: "string" }, detail: { type: "string" } } },
+    },
+    weaknesses: {
+      type: "array",
+      items: { type: "object", additionalProperties: false, required: ["title", "detail", "action"],
+        properties: { title: { type: "string" }, detail: { type: "string" }, action: { type: "string" } } },
+    },
+    summary_es: { type: "string" },
+  },
+};
+
+const EVAL_SYSTEM = `Eres un examinador experto del MCER (CEFR) que evalúa la producción en inglés de un hispanohablante adulto: AI & Agent Engineer en consultoría tecnológica para banca. Su objetivo es conversar con fluidez en registro coloquial, ejecutivo y técnico senior (IA, agentes, LLMs, MLOps), y hacer entrevistas de trabajo.
+Evalúa con rigor, de forma calibrada, según los descriptores del MCER (rango, corrección, coherencia, adecuación al registro, fluidez). No infles la nota: una respuesta correcta pero simple es B1, no C1. Si la respuesta es muy corta, está vacía o no responde a la tarea, puntúa bajo y dilo.
+Para expresión oral recibes una TRANSCRIPCIÓN automática del reconocimiento de voz del navegador: no penalices puntuación, mayúsculas ni errores obvios de transcripción (homófonos); sí valora vocabulario, estructuras, coherencia, muletillas y la fluidez estimada (palabras por minuto, pausas indicadas).
+Todos los textos en español (feedback_es, why_es, strengths, weaknesses, summary_es) se dirigen directamente al candidato, tuteándole («tu expresión oral…», «usas…»), nunca en tercera persona. Concretos, sin relleno. better_version en inglés natural (americano). corrections: como máximo 5, las más importantes.`;
+
 export const TASKS = {
+  // Escritura / expresión oral de la prueba de nivel
+  evaluate: {
+    effort: "medium",
+    maxTokens: 4000,
+    schema: EVAL_SCHEMA,
+    system: () => EVAL_SYSTEM,
+    user: (b) => {
+      const { kind, task, register, targetLevel, response, meta = {} } = b;
+      const lines = [
+        `Tipo: ${kind === "speaking" ? "EXPRESIÓN ORAL (transcripción)" : "EXPRESIÓN ESCRITA"}`,
+        `Registro pedido: ${register}`,
+        `Nivel objetivo de la tarea: ${CEFR_LEVELS[(targetLevel || 3) - 1] || "B2"}`,
+        `Tarea: ${task}`,
+      ];
+      if (kind === "speaking") {
+        lines.push(`Duración hablada: ${meta.seconds ?? "?"} s · Palabras: ${meta.words ?? "?"} · Palabras por minuto: ${meta.wpm ?? "?"}`);
+      }
+      lines.push("", "Respuesta del candidato:", '"""', String(response || "").slice(0, 6000), '"""');
+      return lines.join("\n");
+    },
+  },
+
+  // Puntos fuertes / débiles de la prueba de nivel
+  analyze: {
+    effort: "medium",
+    maxTokens: 3000,
+    schema: ANALYZE_SCHEMA,
+    system: () => EVAL_SYSTEM,
+    user: (b) => `Resultados de la prueba de nivel (escala 1=A2 … 5=C2, por habilidad), con detalle de fallos y evaluaciones de producción:
+${JSON.stringify(b).slice(0, 20000)}
+
+Devuelve EXACTAMENTE 3 puntos fuertes y 3 debilidades principales, en español, pensando en sus objetivos (conversación coloquial, reuniones ejecutivas, debates técnicos senior de IA, entrevistas). Cada debilidad con una acción concreta para las próximas semanas. summary_es: 2-3 frases con su punto de partida.`,
+  },
+
   // ---------------------------------------------------------------- role-play
   roleplay_turn: {
     effort: "low",

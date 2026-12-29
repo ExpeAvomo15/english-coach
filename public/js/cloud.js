@@ -80,6 +80,16 @@ export async function signOut() {
 // cada llamada tiene un tope de tiempo y, si lo pasa, cuenta como «sin conexión».
 const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), ms))]);
 
+// Token de la sesión actual para llamar a la Edge Function de IA (supabase-js lo renueva si caducó).
+// null = sin sesión o sin red.
+export async function accessToken() {
+  if (!sb) return null;
+  try {
+    const { data } = await withTimeout(sb.auth.getSession(), 6000);
+    return data?.session?.access_token || null;
+  } catch { return null; }
+}
+
 // Estado guardado en la nube, o null si aún no hay fila
 export async function loadRemote() {
   const { data, error } = await withTimeout(sb.from("progress").select("state").eq("user_id", user.id).maybeSingle(), 10000);

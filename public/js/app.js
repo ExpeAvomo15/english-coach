@@ -96,7 +96,7 @@ function mountModule(name, ctx, param) {
 }
 
 const $app = document.getElementById("app");
-const MINUTES = [30, 60, 90, 120];
+const MINUTES = [15, 30, 45, 60, 75, 90, 105, 120]; // de 15 en 15
 let cleanups = [];
 const pending = new Map(); // evaluaciones IA en segundo plano
 
@@ -172,7 +172,16 @@ function viewWelcome() {
       <button class="btn primary lg block mt2" id="go">Continuar</button>
     </div>`;
   const hint = $app.querySelector("#minhint");
-  const hints = { 30: "Ritmo sostenible: 3 bloques cortos al día. Progreso real, algo más lento.", 60: "Ritmo recomendado: 4 bloques, buen equilibrio entre escucha y habla.", 90: "Ritmo intenso: 5 bloques con simulaciones más largas.", 120: "Ritmo de inmersión: 6 bloques. Asegúrate de poder sostenerlo." };
+  const hints = {
+    15: "Ritmo mínimo: 3 bloques muy cortos. Mejor que nada para no perder la constancia.",
+    30: "Ritmo sostenible: 3 bloques cortos al día. Progreso real, algo más lento.",
+    45: "Ritmo constante: 4 bloques cortos, con algo más de práctica oral.",
+    60: "Ritmo recomendado: 4 bloques, buen equilibrio entre escucha y habla.",
+    75: "Ritmo alto: 5 bloques, con margen para una simulación.",
+    90: "Ritmo intenso: 5 bloques con simulaciones más largas.",
+    105: "Ritmo muy intenso: 6 bloques. Asegúrate de poder sostenerlo.",
+    120: "Ritmo de inmersión: 6 bloques. Asegúrate de poder sostenerlo.",
+  };
   const sync = () => { $app.querySelectorAll("[data-min]").forEach((b) => { const on = +b.dataset.min === chosen; b.classList.toggle("selected", on); b.setAttribute("aria-checked", on); }); hint.textContent = hints[chosen]; };
   $app.querySelectorAll("[data-min]").forEach((b) => b.addEventListener("click", () => { chosen = +b.dataset.min; sync(); }));
   sync();
@@ -271,7 +280,7 @@ function dailyList(blocks) {
 
 function aiNotice(ai) {
   if (ai.ai) return `<div class="notice good">✓ Evaluación con IA activa (${esc(ai.model)}). La escritura y la expresión oral se corrigen con Claude.</div>`;
-  return `<div class="notice warn"><b>Evaluación con IA no disponible.</b> ${esc(ai.reason)} Se usará un evaluador local aproximado para escritura y expresión oral (no entiende el contenido ni da correcciones finas). Para activarla, arranca el servidor con <code>ANTHROPIC_API_KEY</code>.</div>`;
+  return `<div class="notice warn"><b>Evaluación con IA no disponible.</b> ${esc(ai.reason)} Se usará un evaluador local aproximado para escritura y expresión oral (no entiende el contenido ni da correcciones finas).</div>`;
 }
 
 // ---------- Barras de habilidad ----------
